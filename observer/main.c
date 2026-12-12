@@ -62,15 +62,11 @@ static void stats_sub(struct syscall_stats *dst,
 
 // bucket upper bounds for computing percentiles
 static const unsigned long long bucket_bound_ns[SYSCALL_HIST_BUCKETS] = {
-	10 * NSEC_PER_USEC,             
-	100 * NSEC_PER_USEC,            
-	NSEC_PER_MSEC,           
-	10 * NSEC_PER_MSEC,   
-	ULLONG_MAX,                  
+	10 * NSEC_PER_USEC, 100 * NSEC_PER_USEC, NSEC_PER_MSEC,
+	10 * NSEC_PER_MSEC, ULLONG_MAX,
 };
 
-
-// at least pct% of syscalls were faster than value 
+// at least pct% of syscalls were faster than value
 static unsigned long long hist_percentile(const struct syscall_stats *s,
 					  double pct)
 {
@@ -111,15 +107,6 @@ static int read_totals(const struct bpf_map *map, struct syscall_stats *percpu,
 		       int ncpus, struct syscall_stats *total)
 {
 	__u32 zero = 0;
-	int cpu;
-	int err;
-
-	/*
-	 * TODO 6: stats is a PERCPU_ARRAY. Read key 0 into percpu (one entry
-	 * per CPU) with bpf_map__lookup_elem() and sum all entries into total.
-	 */
-	(void)cpu;
-	(void)err;
 
 	memset(total, 0, sizeof(*total));
 
@@ -220,9 +207,9 @@ int main(int argc, char **argv)
 		stats_sub(&delta, &prev);
 		prev = cur;
 		print_sample(pid, &delta);
-	
+
 		print_extras(pid, &delta);
-		printf("\n"); 
+		printf("\n");
 	}
 	ret = 0;
 

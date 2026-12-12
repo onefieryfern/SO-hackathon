@@ -35,20 +35,20 @@ static __always_inline struct syscall_stats *this_cpu_stats(void)
 
 static __always_inline __u32 duration_bucket(__u64 ns)
 {
-	if (ns < 10 * NSEC_PER_USEC)    
-		return 0;  
-	if (ns < 100 * NSEC_PER_USEC)   
-		return 1; 
-	if (ns < NSEC_PER_MSEC)         
-		return 2;   
-	if (ns < 10 * NSEC_PER_MSEC)    
-		return 3;   
-		
-	return 4; 
+	if (ns < 10 * NSEC_PER_USEC)
+		return 0;
+	if (ns < 100 * NSEC_PER_USEC)
+		return 1;
+	if (ns < NSEC_PER_MSEC)
+		return 2;
+	if (ns < 10 * NSEC_PER_MSEC)
+		return 3;
+
+	return 4;
 }
 
 SEC("tracepoint/raw_syscalls/sys_enter")
-int on_sys_enter(struct trace_event_raw_sys_enter  *ctx)
+int on_sys_enter(struct trace_event_raw_sys_enter *ctx)
 {
 	__u64 pid_tgid = bpf_get_current_pid_tgid();
 
@@ -58,10 +58,11 @@ int on_sys_enter(struct trace_event_raw_sys_enter  *ctx)
 	__u64 curr_time = bpf_ktime_get_ns();
 	__u64 result = 0;
 
-	result = bpf_map_update_elem(&syscall_start, &pid_tgid, &curr_time, BPF_ANY);
-	
+	result = bpf_map_update_elem(&syscall_start, &pid_tgid, &curr_time,
+				     BPF_ANY);
+
 	// check if update fails
-	if(result != 0) {
+	if (result != 0) {
 		struct syscall_stats *s = this_cpu_stats();
 		if (s)
 			__sync_fetch_and_add(&s->start_failures, 1);
@@ -77,15 +78,15 @@ int on_sys_exit(struct trace_event_raw_sys_exit *ctx)
 
 	if (!is_target(pid_tgid))
 		return 0;
-	
-	__u64 *start = bpf_map_lookup_elem(&syscall_start, &pid_tgid); 
-	
+
+	__u64 *start = bpf_map_lookup_elem(&syscall_start, &pid_tgid);
+
 	// entry_timestamp missing
 	if (!start) {
-	   struct syscall_stats *s = this_cpu_stats();
-	   if (s)
-	       __sync_fetch_and_add(&s->unmatched_exits, 1);
-	   return 0;
+		struct syscall_stats *s = this_cpu_stats();
+		if (s)
+			__sync_fetch_and_add(&s->unmatched_exits, 1);
+		return 0;
 	}
 
 	__u64 duration = bpf_ktime_get_ns() - *start;
@@ -93,12 +94,12 @@ int on_sys_exit(struct trace_event_raw_sys_exit *ctx)
 
 	struct syscall_stats *s = this_cpu_stats();
 	if (s) {
-	   __u32 b = duration_bucket(duration);
-	   __sync_fetch_and_add(&s->duration_hist[b], 1);
-	   
-	   // error increment
-	   if (ctx->ret < 0)
-	       __sync_fetch_and_add(&s->errors, 1);
+		__u32 b = duration_bucket(duration);
+		__sync_fetch_and_add(&s->duration_hist[b], 1);
+
+		// error increment
+		if (ctx->ret < 0)
+			__sync_fetch_and_add(&s->errors, 1);
 	}
 
 	return 0;
@@ -107,7 +108,6 @@ int on_sys_exit(struct trace_event_raw_sys_exit *ctx)
 SEC("tracepoint/sched/sched_process_exit")
 int on_thread_exit(void *ctx)
 {
-	/* TODO 4: Remove the exiting target thread's entry from syscall_start. */
 	__u64 pid_tgid = bpf_get_current_pid_tgid();
 
 	if (!is_target(pid_tgid))
