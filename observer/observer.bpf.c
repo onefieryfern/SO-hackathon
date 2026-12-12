@@ -53,12 +53,6 @@ static __always_inline __u32 duration_bucket(__u64 ns)
 SEC("tracepoint/raw_syscalls/sys_enter")
 int on_sys_enter(struct trace_event_raw_sys_enter  *ctx)
 {
-	/*
-	 * TODO 2: If the current thread belongs to target_tgid, store the
-	 * entry timestamp (bpf_ktime_get_ns()) in syscall_start, keyed by
-	 * pid_tgid. Increment start_failures if the update fails.
-	 */
-	
 	__u64 pid_tgid = bpf_get_current_pid_tgid();
 
 	if (!is_target(pid_tgid))
@@ -82,13 +76,34 @@ int on_sys_enter(struct trace_event_raw_sys_enter  *ctx)
 SEC("tracepoint/raw_syscalls/sys_exit")
 int on_sys_exit(struct trace_event_raw_sys_exit *ctx)
 {
-	/*
-	 * TODO 3: For target threads:
-	 *  - look up the entry timestamp; if missing, increment unmatched_exits
-	 *  - compute the duration, delete the entry from syscall_start
-	 *  - increment the matching duration_hist bucket
-	 *  - increment errors if ctx->ret < 0
-	 */
+	__u64 pid_tgid = bpf_get_current_pid_tgid();
+
+	if (!is_target(pid_tgid))
+		return 0;
+	
+	__u64 *start = bpf_map_lookup_elem(&syscall_start, &pid_tgid); 
+	
+	// entry_timestamp missing
+	if (!start) {
+	   struct syscall_stats *s = this_cpu_stats();
+	   if (s)
+	       __sync_fetch_and_add(&s->unmatched_exits, 1);
+	   return 0;
+	}
+
+	__u64 duration = bpf_ktime_get_ns() - *start;
+	bpf_map_delete_elem(&syscall_start, &pid_tgid);
+
+	struct syscall_stats *s = this_cpu_stats();
+	if (s) {
+	   __u32 b = duration_bucket(duration);
+	   __sync_fetch_and_add(&s->duration_hist[b], 1);
+	   
+	   // error increment
+	   if (ctx->ret < 0)
+	       __sync_fetch_and_add(&s->errors, 1);
+	}
+
 	return 0;
 }
 
