@@ -51,13 +51,31 @@ static __always_inline __u32 duration_bucket(__u64 ns)
 }
 
 SEC("tracepoint/raw_syscalls/sys_enter")
-int on_sys_enter(void *ctx)
+int on_sys_enter(struct trace_event_raw_sys_enter  *ctx)
 {
 	/*
 	 * TODO 2: If the current thread belongs to target_tgid, store the
 	 * entry timestamp (bpf_ktime_get_ns()) in syscall_start, keyed by
 	 * pid_tgid. Increment start_failures if the update fails.
 	 */
+	
+	__u64 pid_tgid = bpf_get_current_pid_tgid();
+
+	if (!is_target(pid_tgid))
+		return 0;
+
+	__u64 curr_time = bpf_ktime_get_ns();
+	__u64 result = 0;
+
+	result = bpf_map_update_elem(&syscall_start, &pid_tgid, &curr_time, BPF_ANY);
+	
+	// check if update fails
+	if(result != 0) {
+		struct syscall_stats *s = this_cpu_stats();
+		if (s)
+			__sync_fetch_and_add(&s->start_failures, 1);
+	}
+
 	return 0;
 }
 
