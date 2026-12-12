@@ -37,7 +37,7 @@ static int parse_pid(const char *str, pid_t *pid)
 }
 
 static void stats_add(struct syscall_stats *dst,
-			  const struct syscall_stats *src)
+		      const struct syscall_stats *src)
 {
 	int b;
 
@@ -50,15 +50,18 @@ static void stats_add(struct syscall_stats *dst,
 }
 
 static void stats_sub(struct syscall_stats *dst,
-			  const struct syscall_stats *src)
+		      const struct syscall_stats *src)
 {
-	/* TODO 5: dst -= src, field by field (see stats_add()). */
-	(void)dst;
-	(void)src;
+	for (int b = 0; b < SYSCALL_HIST_BUCKETS; b++)
+		dst->duration_hist[b] -= src->duration_hist[b];
+
+	dst->errors -= src->errors;
+	dst->unmatched_exits -= src->unmatched_exits;
+	dst->start_failures -= src->start_failures;
 }
 
 static int read_totals(const struct bpf_map *map, struct syscall_stats *percpu,
-			   int ncpus, struct syscall_stats *total)
+		       int ncpus, struct syscall_stats *total)
 {
 	__u32 zero = 0;
 	int cpu;
@@ -91,13 +94,13 @@ static void print_sample(pid_t pid, const struct syscall_stats *s)
 	printf(",\"syscall_count\":%llu", calls);
 	printf(",\"syscall_errors\":%llu", (unsigned long long)s->errors);
 	printf(",\"unmatched_exits\":%llu",
-		   (unsigned long long)s->unmatched_exits);
+	       (unsigned long long)s->unmatched_exits);
 	printf(",\"start_failures\":%llu",
-		   (unsigned long long)s->start_failures);
+	       (unsigned long long)s->start_failures);
 	printf(",\"syscall_duration_histogram\":[");
 	for (b = 0; b < SYSCALL_HIST_BUCKETS; b++)
 		printf("%s%llu", b ? "," : "",
-			   (unsigned long long)s->duration_hist[b]);
+		       (unsigned long long)s->duration_hist[b]);
 	printf("]}\n");
 	fflush(stdout);
 }
