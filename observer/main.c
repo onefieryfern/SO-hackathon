@@ -37,7 +37,7 @@ static int parse_pid(const char *str, pid_t *pid)
 }
 
 static void stats_add(struct syscall_stats *dst,
-			  const struct syscall_stats *src)
+		      const struct syscall_stats *src)
 {
 	int b;
 
@@ -50,32 +50,74 @@ static void stats_add(struct syscall_stats *dst,
 }
 
 static void stats_sub(struct syscall_stats *dst,
-			  const struct syscall_stats *src)
+		      const struct syscall_stats *src)
 {
-	/* TODO 5: dst -= src, field by field (see stats_add()). */
-	(void)dst;
-	(void)src;
+	for (int b = 0; b < SYSCALL_HIST_BUCKETS; b++)
+		dst->duration_hist[b] -= src->duration_hist[b];
+
+	dst->errors -= src->errors;
+	dst->unmatched_exits -= src->unmatched_exits;
+	dst->start_failures -= src->start_failures;
+}
+
+// bucket upper bounds for computing percentiles
+static const unsigned long long bucket_bound_ns[SYSCALL_HIST_BUCKETS] = {
+	10 * NSEC_PER_USEC, 100 * NSEC_PER_USEC, NSEC_PER_MSEC,
+	10 * NSEC_PER_MSEC, ULLONG_MAX,
+};
+
+// at least pct% of syscalls were faster than value
+static unsigned long long hist_percentile(const struct syscall_stats *s,
+					  double pct)
+{
+	unsigned long long total = 0, cum = 0, target;
+	int b;
+
+	for (b = 0; b < SYSCALL_HIST_BUCKETS; b++)
+		total += s->duration_hist[b];
+	if (total == 0)
+		return 0;
+
+	target = (unsigned long long)(total * pct);
+	for (b = 0; b < SYSCALL_HIST_BUCKETS; b++) {
+		cum += s->duration_hist[b];
+		if (cum >= target)
+			return bucket_bound_ns[b];
+	}
+	return bucket_bound_ns[SYSCALL_HIST_BUCKETS - 1];
+}
+
+static void print_extras(pid_t pid, const struct syscall_stats *s)
+{
+	unsigned long long calls = 0;
+	int b;
+
+	for (b = 0; b < SYSCALL_HIST_BUCKETS; b++)
+		calls += s->duration_hist[b];
+
+	printf("{\"pid\":%d,\"syscall_count\":%llu", pid, calls);
+	printf(",\"p50_ns\":%llu", hist_percentile(s, 0.50));
+	printf(",\"p95_ns\":%llu", hist_percentile(s, 0.95));
+	printf(",\"p99_ns\":%llu", hist_percentile(s, 0.99));
+	printf("}\n");
+	fflush(stdout);
 }
 
 static int read_totals(const struct bpf_map *map, struct syscall_stats *percpu,
-			   int ncpus, struct syscall_stats *total)
+		       int ncpus, struct syscall_stats *total)
 {
 	__u32 zero = 0;
-	int cpu;
-	int err;
 
-	/*
-	 * TODO 6: stats is a PERCPU_ARRAY. Read key 0 into percpu (one entry
-	 * per CPU) with bpf_map__lookup_elem() and sum all entries into total.
-	 */
-	(void)map;
-	(void)percpu;
-	(void)ncpus;
-	(void)zero;
-	(void)cpu;
-	(void)err;
-	(void)stats_add;
 	memset(total, 0, sizeof(*total));
+
+	if (bpf_map__lookup_elem(map, &zero, sizeof(zero), percpu,
+				 ncpus * sizeof(*percpu), 0))
+		return -1;
+
+	for (int i = 0; i < ncpus; i++) {
+		stats_add(total, percpu + i);
+	}
+
 	return 0;
 }
 
@@ -91,13 +133,13 @@ static void print_sample(pid_t pid, const struct syscall_stats *s)
 	printf(",\"syscall_count\":%llu", calls);
 	printf(",\"syscall_errors\":%llu", (unsigned long long)s->errors);
 	printf(",\"unmatched_exits\":%llu",
-		   (unsigned long long)s->unmatched_exits);
+	       (unsigned long long)s->unmatched_exits);
 	printf(",\"start_failures\":%llu",
-		   (unsigned long long)s->start_failures);
+	       (unsigned long long)s->start_failures);
 	printf(",\"syscall_duration_histogram\":[");
 	for (b = 0; b < SYSCALL_HIST_BUCKETS; b++)
 		printf("%s%llu", b ? "," : "",
-			   (unsigned long long)s->duration_hist[b]);
+		       (unsigned long long)s->duration_hist[b]);
 	printf("]}\n");
 	fflush(stdout);
 }
@@ -165,6 +207,9 @@ int main(int argc, char **argv)
 		stats_sub(&delta, &prev);
 		prev = cur;
 		print_sample(pid, &delta);
+
+		print_extras(pid, &delta);
+		printf("\n");
 	}
 	ret = 0;
 
