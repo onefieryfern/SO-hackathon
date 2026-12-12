@@ -1,4 +1,3 @@
 bazel-*
 compile_commands.json
 MODULE.bazel.lock
-results/
