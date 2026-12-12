@@ -60,6 +60,53 @@ static void stats_sub(struct syscall_stats *dst,
 	dst->start_failures -= src->start_failures;
 }
 
+// bucket upper bounds for computing percentiles
+static const unsigned long long bucket_bound_ns[SYSCALL_HIST_BUCKETS] = {
+	10 * NSEC_PER_USEC,             
+	100 * NSEC_PER_USEC,            
+	NSEC_PER_MSEC,           
+	10 * NSEC_PER_MSEC,   
+	ULLONG_MAX,                  
+};
+
+
+// at least pct% of syscalls were faster than value 
+static unsigned long long hist_percentile(const struct syscall_stats *s,
+					  double pct)
+{
+	unsigned long long total = 0, cum = 0, target;
+	int b;
+
+	for (b = 0; b < SYSCALL_HIST_BUCKETS; b++)
+		total += s->duration_hist[b];
+	if (total == 0)
+		return 0;
+
+	target = (unsigned long long)(total * pct);
+	for (b = 0; b < SYSCALL_HIST_BUCKETS; b++) {
+		cum += s->duration_hist[b];
+		if (cum >= target)
+			return bucket_bound_ns[b];
+	}
+	return bucket_bound_ns[SYSCALL_HIST_BUCKETS - 1];
+}
+
+static void print_extras(pid_t pid, const struct syscall_stats *s)
+{
+	unsigned long long calls = 0;
+	int b;
+
+	for (b = 0; b < SYSCALL_HIST_BUCKETS; b++)
+		calls += s->duration_hist[b];
+
+	printf("{\"pid\":%d,\"syscall_count\":%llu", pid, calls);
+	printf(",\"p50_ns\":%llu", hist_percentile(s, 0.50));
+	printf(",\"p95_ns\":%llu", hist_percentile(s, 0.95));
+	printf(",\"p99_ns\":%llu", hist_percentile(s, 0.99));
+	printf("}\n");
+	fflush(stdout);
+}
+
 static int read_totals(const struct bpf_map *map, struct syscall_stats *percpu,
 		       int ncpus, struct syscall_stats *total)
 {
@@ -173,6 +220,9 @@ int main(int argc, char **argv)
 		stats_sub(&delta, &prev);
 		prev = cur;
 		print_sample(pid, &delta);
+	
+		print_extras(pid, &delta);
+		printf("\n"); 
 	}
 	ret = 0;
 
